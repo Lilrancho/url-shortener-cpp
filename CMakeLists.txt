@@ -10,6 +10,7 @@ add_library(shortener_core
   src/url_validator.cpp
   src/rate_limiter.cpp
   src/url_store.cpp
+  src/http_utils.cpp
 )
 target_include_directories(shortener_core PUBLIC include)
 target_compile_options(shortener_core PRIVATE -Wall -Wextra -Wpedantic -O2)

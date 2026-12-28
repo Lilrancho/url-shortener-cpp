@@ -2,7 +2,7 @@ CXX ?= clang++
 CXXFLAGS ?= -std=c++20 -Wall -Wextra -Wpedantic -O2 -Iinclude
 LDFLAGS ?= -pthread
 
-CORE_SRCS = src/base62.cpp src/url_validator.cpp src/rate_limiter.cpp src/url_store.cpp
+CORE_SRCS = src/base62.cpp src/url_validator.cpp src/rate_limiter.cpp src/url_store.cpp src/http_utils.cpp
 
 .PHONY: all test clean
 

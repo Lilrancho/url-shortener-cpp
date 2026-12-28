@@ -1,3 +1,4 @@
+#include "http_utils.hpp"
 #include "rate_limiter.hpp"
 #include "url_store.hpp"
 #include "url_validator.hpp"
@@ -24,44 +25,12 @@ volatile std::sig_atomic_t g_running = 1;
 
 void handle_signal(int) { g_running = 0; }
 
-void send_response(int fd, int status, const std::string& status_text,
-                   const std::string& content_type, const std::string& body,
-                   const std::string& extra_headers = "") {
-  std::ostringstream oss;
-  oss << "HTTP/1.1 " << status << " " << status_text << "\r\n"
-      << "Content-Type: " << content_type << "\r\n"
-      << "Content-Length: " << body.size() << "\r\n"
-      << "Connection: close\r\n"
-      << "X-Content-Type-Options: nosniff\r\n"
-      << extra_headers << "\r\n"
-      << body;
-  std::string raw = oss.str();
-  size_t sent = 0;
-  while (sent < raw.size()) {
-    ssize_t n = ::send(fd, raw.data() + sent, raw.size() - sent, 0);
-    if (n <= 0) break;
-    sent += static_cast<size_t>(n);
-  }
-}
-
-std::string extract_json_url(const std::string& body) {
-  auto key_pos = body.find("\"url\"");
-  if (key_pos == std::string::npos) return "";
-  auto colon = body.find(':', key_pos + 5);
-  if (colon == std::string::npos) return "";
-  auto q1 = body.find('"', colon + 1);
-  if (q1 == std::string::npos) return "";
-  auto q2 = body.find('"', q1 + 1);
-  if (q2 == std::string::npos) return "";
-  return body.substr(q1 + 1, q2 - q1 - 1);
-}
-
 void handle_client(int client_fd, const std::string& client_ip,
                    shortener::ShardedUrlStore& store,
                    shortener::RateLimiter& limiter,
                    const std::string& base_url) {
   if (!limiter.allow(client_ip)) {
-    send_response(client_fd, 429, "Too Many Requests", "application/json",
+    shortener::send_http_response(client_fd, 429, "Too Many Requests", "application/json",
                   R"({"error":"Rate limit exceeded"})",
                   "Retry-After: 1\r\n");
     ::close(client_fd);
@@ -80,7 +49,7 @@ void handle_client(int client_fd, const std::string& client_ip,
   }
 
   if (req.empty() || req.size() >= kMaxRequestBytes) {
-    send_response(client_fd, 413, "Payload Too Large", "application/json",
+    shortener::send_http_response(client_fd, 413, "Payload Too Large", "application/json",
                   R"({"error":"Request too large or empty"})");
     ::close(client_fd);
     return;
@@ -92,20 +61,20 @@ void handle_client(int client_fd, const std::string& client_ip,
   first_line >> method >> path;
 
   if (method == "GET" && path == "/health") {
-    send_response(client_fd, 200, "OK", "application/json",
+    shortener::send_http_response(client_fd, 200, "OK", "application/json",
                   R"({"status":"ok"})");
   } else if (method == "POST" && path == "/shorten") {
     auto header_end = req.find("\r\n\r\n");
     std::string body =
         header_end == std::string::npos ? "" : req.substr(header_end + 4);
-    std::string long_url = extract_json_url(body);
+    std::string long_url = shortener::extract_json_url(body);
     auto check = shortener::validate_url(long_url);
     if (!check.valid) {
-      send_response(client_fd, 400, "Bad Request", "application/json",
+      shortener::send_http_response(client_fd, 400, "Bad Request", "application/json",
                     "{\"error\":\"" + check.error + "\"}");
     } else {
       std::string code = store.shorten(long_url);
-      send_response(client_fd, 201, "Created", "application/json",
+      shortener::send_http_response(client_fd, 201, "Created", "application/json",
                     "{\"code\":\"" + code + "\",\"shortUrl\":\"" + base_url +
                         "/" + code + "\"}");
     }
@@ -113,14 +82,14 @@ void handle_client(int client_fd, const std::string& client_ip,
     std::string code = path.substr(1);
     auto resolved = store.resolve(code);
     if (!resolved.has_value()) {
-      send_response(client_fd, 404, "Not Found", "application/json",
+      shortener::send_http_response(client_fd, 404, "Not Found", "application/json",
                     R"({"error":"Short code not found"})");
     } else {
-      send_response(client_fd, 302, "Found", "text/plain", "",
+      shortener::send_http_response(client_fd, 302, "Found", "text/plain", "",
                     "Location: " + *resolved + "\r\n");
     }
   } else {
-    send_response(client_fd, 404, "Not Found", "application/json",
+    shortener::send_http_response(client_fd, 404, "Not Found", "application/json",
                   R"({"error":"Route not found"})");
   }
 
@@ -203,7 +172,7 @@ int main() {
 
     std::lock_guard<std::mutex> lock(queue_mu);
     if (work_queue.size() >= kMaxQueueSize) {
-      send_response(client_fd, 503, "Service Unavailable", "application/json",
+      shortener::send_http_response(client_fd, 503, "Service Unavailable", "application/json",
                     R"({"error":"Server busy"})");
       ::close(client_fd);
     } else {
